@@ -279,8 +279,130 @@ h1 .l1{color:var(--sky2);display:block;}h1 .l2{color:var(--sand);display:block;f
 <script>
 var SB_URL='https://oludgjpyrennjfkizmas.supabase.co';
 var SB_KEY='sb_publishable_iPOfDAFeSbuFD95Ibnr05w_U9fQHHvJ';
+// ============================================================
+// LOGIN (this same block is in Vault, Food, Travel and Health)
+// The four apps share one browser session, so signing in to one signs in to all.
+// Your password is sent to Supabase once and never stored; only the session is kept.
+// ============================================================
+var AUTH_KEY='ap-session', authMem=null, authWaiting=[];
+
+function authRead(){
+  if(authMem)return authMem;
+  try{return JSON.parse(localStorage.getItem(AUTH_KEY));}catch(e){return null;}
+}
+function authWrite(s){
+  authMem=null;
+  try{if(s)localStorage.setItem(AUTH_KEY,JSON.stringify(s));else localStorage.removeItem(AUTH_KEY);}
+  catch(e){authMem=s;} // storage full or blocked: stay signed in until the app closes
+}
+async function authCall(grant,body){
+  var ctl=new AbortController(), timer=setTimeout(function(){ctl.abort();},20000);
+  try{
+    var res=await fetch(SB_URL+'/auth/v1/token?grant_type='+grant,{method:'POST',signal:ctl.signal,
+      headers:{'apikey':SB_KEY,'Content-Type':'application/json'},body:JSON.stringify(body)});
+    var j=await res.json().catch(function(){return {};});
+    if(!res.ok||!j.access_token){
+      var err=new Error(j.msg||j.error_description||j.message||('HTTP '+res.status));
+      err.status=res.status; err.code=j.error_code||j.error||''; throw err;
+    }
+    var s={access:j.access_token,refresh:j.refresh_token,until:Date.now()+(j.expires_in||3600)*1000};
+    authWrite(s); return s;
+  }finally{clearTimeout(timer);}
+}
+// Gives back a valid access token. Waits for the login form if nobody is signed in.
+async function authToken(rejected){
+  var s=authRead();
+  if(!s){await authAsk();return authRead().access;}
+  if(s.access!==rejected&&s.until-Date.now()>60000)return s.access;
+  var renew=async function(){
+    var now=authRead(); // another open app may have renewed it while we waited
+    if(!now)return null;
+    if(now.access!==rejected&&now.until-Date.now()>60000)return now;
+    try{return await authCall('refresh_token',{refresh_token:now.refresh});}
+    catch(e){
+      if(e.status===400||e.status===401||e.status===403){authWrite(null);return null;} // session ended
+      throw e;
+    }
+  };
+  s=navigator.locks?await navigator.locks.request('ap-auth',renew):await renew();
+  if(s)return s.access;
+  await authAsk(); return authRead().access;
+}
+function authAsk(){
+  return new Promise(function(done){
+    if(authRead()){done();return;}
+    authWaiting.push(done);
+    authShow();
+  });
+}
+function authDone(){
+  var box=document.getElementById('ap-login'); if(box)box.remove();
+  document.documentElement.style.overflow='';
+  authWaiting.splice(0).forEach(function(f){f();});
+}
+function authShow(){
+  if(document.getElementById('ap-login'))return;
+  var box=document.createElement('div'); box.id='ap-login';
+  box.innerHTML='<style>'
+    +'#ap-login{position:fixed;inset:0;z-index:2000;overflow:auto;display:grid;place-items:center;padding:24px;background:#080706;color:#f0ead8;font-family:inherit}'
+    +'#ap-login form{width:100%;max-width:320px;display:grid;gap:14px}'
+    +'#ap-login h2{font-size:30px;font-weight:600;line-height:1.1;margin:0;color:#f0ead8}'
+    +'#ap-login p{font-size:15px;line-height:1.5;margin:0 0 8px;color:#b3aa92}'
+    +'#ap-login label{display:grid;gap:6px;font-size:14px;color:#b3aa92}'
+    +'#ap-login input{width:100%;font:inherit;font-size:16px;padding:12px 14px;border-radius:6px;border:1px solid #4a4230;background:#14110d;color:#f0ead8}'
+    +'#ap-login button{font:inherit;font-size:16px;font-weight:500;padding:13px;border:0;border-radius:6px;background:#c9a84c;color:#080706;cursor:pointer}'
+    +'#ap-login button:disabled{opacity:.6}'
+    +'#ap-login :focus-visible{outline:2px solid #e8c97a;outline-offset:2px}'
+    +'#ap-login .err{color:#f0968c;min-height:1.5em;margin:0}'
+    +'</style><form><h2>Sign in</h2><p>One sign-in opens Vault, Food, Travel and Health on this device.</p>'
+    +'<label>Email<input type="email" name="email" autocomplete="username" autocapitalize="none" required></label>'
+    +'<label>Password<input type="password" name="password" autocomplete="current-password" required></label>'
+    +'<button>Sign in</button><p class="err" role="alert"></p></form>';
+  document.body.appendChild(box);
+  document.documentElement.style.overflow='hidden';
+  var form=box.querySelector('form'), btn=box.querySelector('button'), err=box.querySelector('.err');
+  form.onsubmit=async function(ev){
+    ev.preventDefault(); err.textContent=''; btn.disabled=true; btn.textContent='Signing in…';
+    try{
+      await authCall('password',{email:form.email.value.trim(),password:form.password.value});
+      form.password.value=''; authDone(); return;
+    }catch(e){
+      err.textContent=!e.status?'No connection. Check your internet and try again.'
+        :e.code==='email_not_confirmed'?'This account is not confirmed. In Supabase, open Authentication, Users, and confirm it.'
+        :e.status===429?'Too many tries. Wait a minute, then try again.'
+        :e.status===400?'That email or password is not right.'
+        :'Sign-in failed: '+e.message;
+    }
+    btn.disabled=false; btn.textContent='Sign in';
+  };
+}
+async function authSignOut(){
+  var s=authRead(); authWrite(null);
+  if(s)fetch(SB_URL+'/auth/v1/logout?scope=local',{method:'POST',headers:{'apikey':SB_KEY,'Authorization':'Bearer '+s.access}}).catch(function(){});
+  authAsk().then(function(){location.reload();});
+}
+// Signing in or out in one app updates the others straight away.
+window.addEventListener('storage',function(e){
+  if(e.key!==AUTH_KEY)return;
+  if(authRead())authDone(); else authAsk();
+});
+// Every database call goes through here, signed in as you.
+async function authFetch(path,opts,ms){
+  opts=opts||{};
+  var send=async function(token){
+    var ctl=new AbortController(), timer=setTimeout(function(){ctl.abort();},ms||20000);
+    try{
+      return await fetch(SB_URL+path,Object.assign({},opts,{signal:ctl.signal,
+        headers:Object.assign({'Content-Type':'application/json','Prefer':'return=representation'},opts.headers||{},{'apikey':SB_KEY,'Authorization':'Bearer '+token})}));
+    }finally{clearTimeout(timer);}
+  };
+  var token=await authToken(), res=await send(token);
+  if(res.status===401)res=await send(await authToken(token)); // token no longer accepted: renew once
+  return res;
+}
+// ================= end of login block =================
 function sbFetch(path,opts){
-  return fetch(SB_URL+path,Object.assign({headers:{'apikey':SB_KEY,'Authorization':'Bearer '+SB_KEY,'Content-Type':'application/json','Prefer':'return=representation'}},opts));
+  return authFetch(path,opts);
 }
 function setSyncStatus(s,m){
   var d=document.getElementById('sync-dot'),l=document.getElementById('sync-label');
@@ -814,14 +936,14 @@ document.getElementById('modal-overlay').addEventListener('click',function(e){if
 async function uploadPhotoToStorage(file,entryId){
   var ext=file.name.split('.').pop()||'jpg';
   var path='travel/'+entryId+'/'+uid()+'.'+ext;
-  var res=await fetch(SB_URL+'/storage/v1/object/Photos/'+path,{method:'POST',headers:{'apikey':SB_KEY,'Authorization':'Bearer '+SB_KEY,'Content-Type':file.type},body:file});
+  var res=await fetch(SB_URL+'/storage/v1/object/Photos/'+path,{method:'POST',headers:{'apikey':SB_KEY,'Authorization':'Bearer '+await authToken(),'Content-Type':file.type},body:file});
   if(!res.ok)throw new Error('Upload failed');
   return SB_URL+'/storage/v1/object/public/Photos/'+path;
 }
 async function deletePhotoFromStorage(url){
   var path=url.split('/object/public/photos/')[1];
   if(!path)return;
-  try{await fetch(SB_URL+'/storage/v1/object/Photos/'+path,{method:'DELETE',headers:{'apikey':SB_KEY,'Authorization':'Bearer '+SB_KEY}});}catch(e){}
+  try{await fetch(SB_URL+'/storage/v1/object/Photos/'+path,{method:'DELETE',headers:{'apikey':SB_KEY,'Authorization':'Bearer '+await authToken()}});}catch(e){}
 }
 async function handlePhotoUpload(event){
   var files=Array.from(event.target.files);
