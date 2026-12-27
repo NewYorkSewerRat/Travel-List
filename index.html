@@ -179,6 +179,54 @@ html{background:#070b22}:root{--night:#070b22}
 <div class="toast" id="toast" role="status" popover="manual"></div>
 
 <script>
+// ---- the lock: this device remembers one code and sends it with every request to the database ----
+(function(){
+  var HOST='https://oludgjpyrennjfkizmas.supabase.co/',KEY='ahmads-family-code',real=window.fetch.bind(window),box=null,later=false,waiting=false,mem='';
+  function code(){try{return localStorage.getItem(KEY)||mem;}catch(e){return mem;}}
+  function keep(c){mem=c;try{localStorage.setItem(KEY,c);}catch(e){}}
+  function shown(){try{return !window.frameElement||frameElement.classList.contains('active');}catch(e){return true;}}
+  function again(){window.dispatchEvent(new Event('online'));} // every app loads and sends what is waiting on this
+  window.fetch=function(u,o){
+    var s=typeof u==='string'?u:(u&&u.url)||String(u),c=code();if(s.indexOf(HOST)!==0)return real(u,o);
+    if(c){o=Object.assign({},o);o.headers=Object.assign({},o.headers,{'x-family-code':c});}
+    return real(u,o).then(function(r){
+      if(r.status===401)r.clone().json().then(function(j){if(j&&j.code==='PT401')refused(c);}).catch(function(){});
+      return r;
+    });
+  };
+  function refused(c){if(code()!==c){setTimeout(again,300);return;}waiting=true;ask();} // another tab may have just been given the right code
+  function ask(){
+    if(!waiting||later||!shown()||(box&&box.open))return;
+    if(!box){
+      box=document.createElement('dialog');box.id='code-box';box.setAttribute('aria-labelledby','code-h');
+      box.innerHTML='<style>#code-box{position:fixed;inset:0;margin:auto;width:min(360px,calc(100vw - 40px));max-width:none;height:max-content;max-height:none;padding:26px 24px 18px;border:0;border-radius:28px;background:#151a35;color:#fff;font:500 16px/1.45 system-ui,sans-serif;text-align:left;box-shadow:0 24px 80px rgba(0,0,0,.6);transform:none;animation:none;overflow:visible}#code-box::backdrop{background:rgba(4,6,18,.72)}#code-box h2{margin:0 0 6px;font:700 22px/1.2 system-ui,sans-serif;color:#fff;letter-spacing:0}#code-box p{margin:0 0 16px;color:#c3cbe8;font:inherit}#code-box input{display:block;box-sizing:border-box;width:100%;height:52px;margin:0;padding:0 16px;border:1px solid #5a669c;border-radius:14px;background:#0b0f24;color:#fff;font:500 17px system-ui,sans-serif}#code-box input:focus-visible,#code-box button:focus-visible{outline:3px solid #9db4ff;outline-offset:2px}#code-box [role=alert]{min-height:24px;margin:8px 0;color:#ffb4a8;font-size:15px}#code-box button{display:block;width:100%;height:50px;margin:0;border:0;border-radius:25px;background:#fff;color:#12183a;font:700 16px system-ui,sans-serif;cursor:pointer}#code-box button[type=button]{height:44px;margin-top:6px;background:none;color:#c3cbe8;font-weight:600}#code-box button:disabled{opacity:.6}</style>'
+        +'<form><h2 id="code-h">Enter your code</h2><p>You only need to do this once on this device.</p><input type="text" autocomplete="username" value="My apps" tabindex="-1" aria-hidden="true" style="position:absolute;width:1px;height:1px;opacity:0;padding:0;border:0;pointer-events:none"/><input id="code-in" type="password" aria-label="Your code" autocomplete="current-password" autocapitalize="none" autocorrect="off" spellcheck="false" enterkeyhint="go"/><p role="alert"></p><button>Unlock</button><button type="button">Not now</button></form>';
+      document.body.appendChild(box);
+      var f=box.querySelector('form'),i=box.querySelector('#code-in'),say=box.querySelector('[role=alert]'),go=box.querySelector('button');
+      box.querySelector('button[type=button]').onclick=function(){later=true;box.close();};
+      box.addEventListener('cancel',function(){later=true;});
+      ['click','input','change','keydown'].forEach(function(n){box.addEventListener(n,function(e){e.stopPropagation();});});
+      f.addEventListener('submit',function(e){
+        e.preventDefault();e.stopPropagation();var c=i.value.trim();
+        if(!c){say.textContent='Type your code first.';i.focus();return;}
+        if(!/^[\x21-\x7e]+$/.test(c)){say.textContent='That isn’t the code. It has no spaces or accents.';return;}
+        go.disabled=true;say.textContent='';
+        real(HOST+'rest/v1/rpc/family_code_ok',{method:'POST',headers:{apikey:SB_KEY,Authorization:'Bearer '+SB_KEY,'Content-Type':'application/json','x-family-code':c},body:'{}'})
+          .then(function(r){if(!r.ok)throw 0;return r.json();})
+          .then(function(ok){if(ok!==true){say.textContent='That isn’t the code. Check it and try again.';i.select();return;}keep(c);i.value='';waiting=later=false;box.close();again();})
+          .catch(function(){say.textContent='Couldn’t check the code. Try again when you’re online.';})
+          .then(function(){go.disabled=false;});
+      });
+    }
+    box.querySelector('[role=alert]').textContent=code()?'The saved code no longer works. Enter the new one.':'';
+    box.showModal();box.querySelector('#code-in').focus();
+  }
+  addEventListener('storage',function(e){if(e.key!==KEY||!e.newValue)return;waiting=later=false;if(box&&box.open)box.close();again();}); // entered in one app, open in all of them
+  document.addEventListener('visibilitychange',function(){if(!document.hidden&&later){later=false;ask();}});
+  try{if(window.frameElement)new MutationObserver(ask).observe(frameElement,{attributes:true,attributeFilter:['class']});}catch(e){}
+})();
+</script>
+<script>
 var $=function(i){return document.getElementById(i);};
 var CATS=['countries','cities','landmarks','beaches','hotels','food'];
 var NAME={countries:'Countries',cities:'Cities',landmarks:'Landmarks',beaches:'Beaches',hotels:'Hotels',food:'Food spots'},ONE={countries:'country',cities:'city',landmarks:'landmark',beaches:'beach',hotels:'hotel',food:'food spot'};
